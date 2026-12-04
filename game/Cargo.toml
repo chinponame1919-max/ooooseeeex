@@ -1,6 +1,6 @@
 [package]
 name = "gtawgucity"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [lib]
@@ -10,12 +10,14 @@ crate-type = ["cdylib", "rlib"]
 wgpu = "25.0"
 winit = "0.30"
 pollster = "0.4"
+log = "0.4"
 
 [dev-dependencies]
 naga = { version = "25.0", features = ["wgsl-in"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
+android_logger = "0.15"
 
 [profile.release]
 opt-level = 3
@@ -24,7 +26,7 @@ lto = "thin"
 [package.metadata.android]
 package = "dev.vibe.gtawgucity"
 apk_name = "gtawgucity"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
 
 [package.metadata.android.sdk]
 min_sdk_version = 24

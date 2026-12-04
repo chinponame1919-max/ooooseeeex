@@ -91,8 +91,8 @@ impl ApplicationHandler for App {
                 Ok(window) => match render::State::new(std::sync::Arc::new(window)) {
                     Ok(state) => self.state = Some(state),
                     Err(e) => {
+                        log::error!("failed to init wgpu: {}", e);
                         eprintln!("failed to init wgpu: {}", e);
-                        event_loop.exit();
                     }
                 },
                 Err(e) => {
@@ -187,7 +187,17 @@ pub fn run_android(
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("gtawgucity"),
+    );
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("PANIC: {}", info);
+    }));
+    log::info!("starting gtawgucity");
     run_android(app);
+    log::info!("event loop ended");
 }
 
 #[cfg(test)]

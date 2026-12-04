@@ -605,6 +605,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gtawgucity-min"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "android_logger",
+ "jni 0.21.1",
+ "log",
+ "ndk-context",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

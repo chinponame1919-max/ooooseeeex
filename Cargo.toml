@@ -1,3 +1,7 @@
 [workspace]
-members = ["game", "desktop"]
+members = ["game", "desktop", "minimal"]
 resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

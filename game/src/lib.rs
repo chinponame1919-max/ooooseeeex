@@ -193,7 +193,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             .with_tag("gtawgucity"),
     );
     std::panic::set_hook(Box::new(|info| {
-        log::error!("PANIC: {}", info);
+        let bt = std::backtrace::Backtrace::force_capture();
+        log::error!("PANIC: {}\n{}", info, bt);
     }));
     log::info!("starting gtawgucity");
     run_android(app);

@@ -1,0 +1,10 @@
+[package]
+name = "jp_town"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "1"
+wgpu = "0.19"
+winit = "0.29"

@@ -5,7 +5,7 @@ use winit::{
     event::{ElementState, Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
-    window::{Fullscreen, Window, WindowBuilder},
+    window::{CursorGrabMode, Fullscreen, Window, WindowBuilder},
 };
 
 // ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     let road_color = [0.18, 0.18, 0.20];
     let road_half_width = 4.0;
     let road_len = 150.0;
-    let road_y = 0.02; // slightly above ground to avoid z-fighting
+    let road_y = 0.02;
     let base = vertices.len() as u16;
     vertices.extend_from_slice(&[
         Vertex::new([-road_half_width, road_y, -road_len], up, road_color),
@@ -190,7 +190,7 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     ]);
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
-    // --- Lane markings (dashed white line down the center) ---
+    // --- Lane markings ---
     let line_color = [0.90, 0.90, 0.85];
     let dash_len = 3.0;
     let gap_len = 4.0;
@@ -209,7 +209,6 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         z += dash_len + gap_len;
     }
 
-    // --- Helper: add a box with per-face normals ---
     fn add_box(
         vertices: &mut Vec<Vertex>,
         indices: &mut Vec<u16>,
@@ -257,7 +256,6 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         }
     }
 
-    // --- Helper: add a tree (trunk box + foliage box) ---
     fn add_tree(
         vertices: &mut Vec<Vertex>,
         indices: &mut Vec<u16>,
@@ -279,7 +277,7 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     let concrete_gray = [0.55, 0.55, 0.55];
     let brick_red = [0.55, 0.28, 0.22];
 
-    // --- Left side buildings ---
+    // Left side buildings
     for i in 0..6 {
         let z = -30.0 + i as f32 * 12.0;
         let h = 4.0 + (i % 3) as f32 * 2.0;
@@ -293,7 +291,7 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         add_box(&mut vertices, &mut indices, [-14.0, h + 0.4, z], [11.0, 0.8, 9.0], dark_roof);
     }
 
-    // --- Right side buildings ---
+    // Right side buildings
     for i in 0..6 {
         let z = -30.0 + i as f32 * 12.0;
         let h = 3.5 + (i % 2) as f32 * 3.0;
@@ -306,25 +304,24 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         add_box(&mut vertices, &mut indices, [14.0, h + 0.4, z], [11.0, 0.8, 9.0], dark_roof);
     }
 
-    // --- Torii gate at the far end of the road ---
+    // Torii gate
     let torii_red = [0.75, 0.20, 0.15];
     add_box(&mut vertices, &mut indices, [-4.0, 4.0, 60.0], [1.0, 8.0, 1.0], torii_red);
     add_box(&mut vertices, &mut indices, [4.0, 4.0, 60.0], [1.0, 8.0, 1.0], torii_red);
     add_box(&mut vertices, &mut indices, [0.0, 8.5, 60.0], [10.0, 0.8, 1.2], torii_red);
     add_box(&mut vertices, &mut indices, [0.0, 7.0, 60.0], [8.0, 0.4, 0.8], torii_red);
 
-    // --- Utility poles along the road ---
+    // Utility poles
     let pole_gray = [0.40, 0.40, 0.42];
     for i in 0..6 {
         let z = -25.0 + i as f32 * 15.0;
         add_box(&mut vertices, &mut indices, [-7.0, 5.0, z], [0.3, 10.0, 0.3], pole_gray);
         add_box(&mut vertices, &mut indices, [7.0, 5.0, z], [0.3, 10.0, 0.3], pole_gray);
-        // Crossarms
         add_box(&mut vertices, &mut indices, [-7.0, 9.0, z], [2.0, 0.2, 0.2], pole_gray);
         add_box(&mut vertices, &mut indices, [7.0, 9.0, z], [2.0, 0.2, 0.2], pole_gray);
     }
 
-    // --- Trees scattered on the sides ---
+    // Trees
     let tree_positions = [
         (-25.0, -40.0, 1.2),
         (25.0, -35.0, 1.0),
@@ -341,7 +338,7 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         add_tree(&mut vertices, &mut indices, x, z, s);
     }
 
-    // --- Small shrine at the near end ---
+    // Small shrine
     add_box(&mut vertices, &mut indices, [0.0, 2.0, -50.0], [6.0, 4.0, 6.0], wood_brown);
     add_box(&mut vertices, &mut indices, [0.0, 4.5, -50.0], [7.0, 1.0, 7.0], dark_roof);
 
@@ -349,16 +346,17 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
 }
 
 // ---------------------------------------------------------------------------
-// Shaders (WGSL) with fog
+// Shaders (WGSL)
 // ---------------------------------------------------------------------------
 
-const SHADER: &str = r#"
+// Scene shader with fog + procedural building windows
+const SCENE_SHADER: &str = r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
     light_dir: vec4<f32>,
     fog_color: vec4<f32>,
-    fog_params: vec4<f32>, // x = near, y = far, z = unused, w = unused
+    fog_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -387,6 +385,13 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
+// Simple hash for procedural variation
+fn hash21(p: vec2<f32>) -> f32 {
+    var p3 = fract(vec3<f32>(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let light_dir = normalize(uniforms.light_dir.xyz);
@@ -394,17 +399,114 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let diffuse = max(dot(normal, -light_dir), 0.0);
     let ambient = 0.35;
     let brightness = ambient + diffuse * 0.65;
-    var lit_color = in.color * brightness;
+    var base_color = in.color * brightness;
 
-    // Fog: blend toward sky color based on distance from camera
+    // Procedural windows on vertical walls (buildings)
+    // Only apply to near-vertical surfaces (|normal.y| < 0.5)
+    if abs(normal.y) < 0.5 {
+        let wp = in.world_pos;
+        // Window grid: every 3 units vertically, every 2.5 horizontally
+        let cell = vec2<f32>(wp.x + wp.z, wp.y) / vec2<f32>(2.5, 3.0);
+        let cell_id = floor(cell);
+        let cell_uv = fract(cell);
+        // Window occupies center 60% of each cell, between y=0.15 and y=0.85 of building height
+        let in_window_x = cell_uv.x > 0.2 && cell_uv.x < 0.8;
+        let in_window_y = cell_uv.y > 0.15 && cell_uv.y < 0.75;
+        let h = hash21(cell_id);
+        let has_window = h > 0.3; // 70% of cells have windows
+        if in_window_x && in_window_y && has_window && wp.y > 1.0 {
+            // Dark window glass with slight blue tint
+            let glass = vec3<f32>(0.12, 0.15, 0.20) * brightness;
+            base_color = mix(base_color, glass, 0.85);
+        }
+    }
+
+    // Asphalt noise on road (dark, near-horizontal, low y)
+    if abs(normal.y) > 0.9 && in.world_pos.y < 0.1 {
+        let n = hash21(floor(in.world_pos.xz * 4.0));
+        base_color *= 0.85 + n * 0.3;
+    }
+
+    // Grass variation
+    if abs(normal.y) > 0.9 && in.world_pos.y < 0.1 && abs(in.world_pos.x) > 5.0 {
+        let n = hash21(floor(in.world_pos.xz * 2.0));
+        base_color *= 0.9 + n * 0.2;
+    }
+
+    // Fog
     let dist = length(in.world_pos - uniforms.camera_pos.xyz);
     let fog_near = uniforms.fog_params.x;
     let fog_far = uniforms.fog_params.y;
     let fog_factor = clamp((dist - fog_near) / (fog_far - fog_near), 0.0, 1.0);
     let fog_color = uniforms.fog_color.xyz;
-    lit_color = mix(lit_color, fog_color, fog_factor);
+    base_color = mix(base_color, fog_color, fog_factor);
 
-    return vec4<f32>(lit_color, 1.0);
+    return vec4<f32>(base_color, 1.0);
+}
+"#;
+
+// Sky shader: fullscreen triangle with vertical gradient + sun
+const SKY_SHADER: &str = r#"
+struct SkyUniforms {
+    inv_view_proj: mat4x4<f32>,
+    camera_pos: vec4<f32>,
+    sun_dir: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: SkyUniforms;
+
+struct VertexOutput {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
+    var out: VertexOutput;
+    // Fullscreen triangle
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let pos = positions[idx];
+    out.clip_pos = vec4<f32>(pos, 0.999, 1.0);
+    out.uv = pos * 0.5 + 0.5;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Reconstruct ray direction from screen UV
+    let ndc = vec4<f32>(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0, 1.0, 1.0);
+    let world = uniforms.inv_view_proj * ndc;
+    let world_pos = world.xyz / world.w;
+    let ray_dir = normalize(world_pos - uniforms.camera_pos.xyz);
+
+    let up = ray_dir.y;
+
+    // Sky gradient: horizon (warm) to zenith (blue)
+    let horizon = vec3<f32>(0.75, 0.82, 0.90);
+    let zenith = vec3<f32>(0.25, 0.50, 0.85);
+    let t = clamp(up * 1.5 + 0.1, 0.0, 1.0);
+    var sky = mix(horizon, zenith, t);
+
+    // Below horizon: fade to fog/ground haze
+    if up < 0.0 {
+        let ground_haze = vec3<f32>(0.55, 0.62, 0.55);
+        sky = mix(horizon, ground_haze, clamp(-up * 3.0, 0.0, 1.0));
+    }
+
+    // Sun disc
+    let sun_dir = normalize(uniforms.sun_dir.xyz);
+    let sun_dot = dot(ray_dir, sun_dir);
+    let sun = smoothstep(0.995, 0.999, sun_dot);
+    let sun_glow = smoothstep(0.95, 0.999, sun_dot) * 0.3;
+    sky += vec3<f32>(1.0, 0.95, 0.80) * sun * 2.0;
+    sky += vec3<f32>(1.0, 0.90, 0.70) * sun_glow;
+
+    return vec4<f32>(sky, 1.0);
 }
 "#;
 
@@ -422,6 +524,69 @@ struct Uniforms {
     fog_params: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct SkyUniforms {
+    inv_view_proj: Mat4,
+    camera_pos: [f32; 4],
+    sun_dir: [f32; 4],
+}
+
+// ---------------------------------------------------------------------------
+// Matrix inverse (for sky ray reconstruction)
+// ---------------------------------------------------------------------------
+
+fn mat4_inverse(m: &Mat4) -> Mat4 {
+    // Gauss-Jordan elimination
+    let mut a = *m;
+    let mut inv_result = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for col in 0..4 {
+        // Find pivot
+        let mut pivot = col;
+        for row in col..4 {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        // Swap rows
+        if pivot != col {
+            for k in 0..4 {
+                let tmp = a[col][k];
+                a[col][k] = a[pivot][k];
+                a[pivot][k] = tmp;
+                let tmp2 = inv_result[col][k];
+                inv_result[col][k] = inv_result[pivot][k];
+                inv_result[pivot][k] = tmp2;
+            }
+        }
+        // Scale pivot row
+        let pivot_val = a[col][col];
+        if pivot_val.abs() < 1e-10 {
+            continue;
+        }
+        for k in 0..4 {
+            a[col][k] /= pivot_val;
+            inv_result[col][k] /= pivot_val;
+        }
+        // Eliminate other rows
+        for row in 0..4 {
+            if row != col {
+                let factor = a[row][col];
+                for k in 0..4 {
+                    a[row][k] -= factor * a[col][k];
+                    inv_result[row][k] -= factor * inv_result[col][k];
+                }
+            }
+        }
+    }
+    inv_result
+}
+
 // ---------------------------------------------------------------------------
 // Wgpu state
 // ---------------------------------------------------------------------------
@@ -432,12 +597,15 @@ struct State<'a> {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     size: winit::dpi::PhysicalSize<u32>,
-    render_pipeline: wgpu::RenderPipeline,
+    scene_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
+    sky_uniform_buffer: wgpu::Buffer,
+    sky_bind_group: wgpu::BindGroup,
     depth_texture: wgpu::TextureView,
     depth_texture_owned: wgpu::Texture,
 }
@@ -520,9 +688,10 @@ impl<'a> State<'a> {
 
         let (depth_texture_owned, depth_texture) = Self::create_depth_texture(&device, &config);
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        // --- Scene pipeline ---
+        let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Scene Shader"),
+            source: wgpu::ShaderSource::Wgsl(SCENE_SHADER.into()),
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -556,17 +725,18 @@ impl<'a> State<'a> {
             }],
         });
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&uniform_bind_group_layout],
-            push_constant_ranges: &[],
-        });
+        let scene_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[&uniform_bind_group_layout],
+                push_constant_ranges: &[],
+            });
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&pipeline_layout),
+        let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Scene Pipeline"),
+            layout: Some(&scene_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &scene_shader,
                 entry_point: "vs_main",
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
@@ -591,7 +761,7 @@ impl<'a> State<'a> {
                 }],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &scene_shader,
                 entry_point: "fs_main",
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
@@ -623,6 +793,90 @@ impl<'a> State<'a> {
             multiview: None,
         });
 
+        // --- Sky pipeline ---
+        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Sky Shader"),
+            source: wgpu::ShaderSource::Wgsl(SKY_SHADER.into()),
+        });
+
+        let sky_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<SkyUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let sky_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let sky_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &sky_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sky_uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&sky_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Sky Pipeline"),
+            layout: Some(&sky_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &sky_shader,
+                entry_point: "vs_main",
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sky_shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+        });
+
         let (vertices, indices) = create_scene();
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -643,12 +897,15 @@ impl<'a> State<'a> {
             queue,
             config,
             size,
-            render_pipeline,
+            scene_pipeline,
+            sky_pipeline,
             vertex_buffer,
             index_buffer,
             index_count: indices.len() as u32,
             uniform_buffer,
             uniform_bind_group,
+            sky_uniform_buffer,
+            sky_bind_group,
             depth_texture,
             depth_texture_owned,
         }
@@ -667,15 +924,33 @@ impl<'a> State<'a> {
     }
 
     fn update(&mut self, camera: &Camera) {
+        let view_proj = camera.view_proj();
         let uniforms = Uniforms {
-            view_proj: camera.view_proj(),
+            view_proj,
             camera_pos: [camera.eye[0], camera.eye[1], camera.eye[2], 1.0],
             light_dir: [0.5, -1.0, 0.3, 0.0],
-            fog_color: [0.53, 0.80, 0.92, 1.0],
+            fog_color: [0.75, 0.82, 0.90, 1.0],
             fog_params: [40.0, 180.0, 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+
+        let inv_view_proj = mat4_inverse(&view_proj);
+        let sun_dir = [0.5f32, 0.7, 0.3, 0.0];
+        let sun_len = (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2])
+            .sqrt();
+        let sky_uniforms = SkyUniforms {
+            inv_view_proj,
+            camera_pos: [camera.eye[0], camera.eye[1], camera.eye[2], 1.0],
+            sun_dir: [
+                sun_dir[0] / sun_len,
+                sun_dir[1] / sun_len,
+                sun_dir[2] / sun_len,
+                0.0,
+            ],
+        };
+        self.queue
+            .write_buffer(&self.sky_uniform_buffer, 0, bytemuck::bytes_of(&sky_uniforms));
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -716,7 +991,13 @@ impl<'a> State<'a> {
                 occlusion_query_set: None,
             });
 
-            render_pass.set_pipeline(&self.render_pipeline);
+            // Sky first (no depth write, always passes)
+            render_pass.set_pipeline(&self.sky_pipeline);
+            render_pass.set_bind_group(0, &self.sky_bind_group, &[]);
+            render_pass.draw(0..3, 0..1);
+
+            // Scene on top
+            render_pass.set_pipeline(&self.scene_pipeline);
             render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
@@ -744,11 +1025,17 @@ fn main() {
     // Leak the window to get a 'static reference so State can borrow it
     let window: &'static Window = Box::leak(Box::new(window));
 
+    // Capture cursor for mouse look
+    let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+    window.set_cursor_visible(false);
+
     let mut state = pollster::block_on(State::new(window));
     let mut camera = Camera::new(1280.0 / 720.0);
     let mut last_frame = Instant::now();
     let mut keys: std::collections::HashSet<Key> = std::collections::HashSet::new();
     let mut fullscreen = false;
+    let mut cursor_grabbed = true;
+    let mut last_cursor_pos: Option<(f64, f64)> = None;
 
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Poll);
@@ -762,11 +1049,41 @@ fn main() {
                     state.resize(*physical_size);
                     camera.aspect = physical_size.width as f32 / physical_size.height as f32;
                 }
+                WindowEvent::Focused(focused) => {
+                    if *focused && !cursor_grabbed {
+                        let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+                        window.set_cursor_visible(false);
+                        cursor_grabbed = true;
+                        last_cursor_pos = None;
+                    } else if !*focused && cursor_grabbed {
+                        let _ = window.set_cursor_grab(CursorGrabMode::None);
+                        window.set_cursor_visible(true);
+                        cursor_grabbed = false;
+                    }
+                }
+                WindowEvent::CursorMoved { position, .. } => {
+                    if cursor_grabbed {
+                        if let Some((last_x, last_y)) = last_cursor_pos {
+                            let dx = (position.x - last_x) as f32;
+                            let dy = (position.y - last_y) as f32;
+                            let sens = 0.003;
+                            camera.look(dx * sens, -dy * sens);
+                        }
+                        last_cursor_pos = Some((position.x, position.y));
+                    }
+                }
+                WindowEvent::MouseInput { state, .. } => {
+                    if *state == ElementState::Pressed && !cursor_grabbed {
+                        let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+                        window.set_cursor_visible(false);
+                        cursor_grabbed = true;
+                        last_cursor_pos = None;
+                    }
+                }
                 WindowEvent::KeyboardInput { event, .. } => {
                     let logical_key = event.logical_key.clone();
                     match event.state {
                         ElementState::Pressed => {
-                            // F11 toggles fullscreen (only on initial press, not repeat)
                             if !event.repeat
                                 && matches!(&logical_key, Key::Named(NamedKey::F11))
                             {
@@ -778,6 +1095,13 @@ fn main() {
                                 } else {
                                     window.set_fullscreen(None);
                                 }
+                            }
+                            // ESC releases cursor
+                            if matches!(&logical_key, Key::Named(NamedKey::Escape)) && cursor_grabbed
+                            {
+                                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                                window.set_cursor_visible(true);
+                                cursor_grabbed = false;
                             }
                             keys.insert(logical_key);
                         }
@@ -809,20 +1133,6 @@ fn main() {
                     }
                     if keys.contains(&Key::Character("e".into())) {
                         camera.eye[1] += speed;
-                    }
-
-                    let look_speed = 1.5 * dt;
-                    if keys.contains(&Key::Named(NamedKey::ArrowLeft)) {
-                        camera.look(-look_speed, 0.0);
-                    }
-                    if keys.contains(&Key::Named(NamedKey::ArrowRight)) {
-                        camera.look(look_speed, 0.0);
-                    }
-                    if keys.contains(&Key::Named(NamedKey::ArrowUp)) {
-                        camera.look(0.0, look_speed);
-                    }
-                    if keys.contains(&Key::Named(NamedKey::ArrowDown)) {
-                        camera.look(0.0, -look_speed);
                     }
 
                     state.update(&camera);

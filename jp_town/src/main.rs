@@ -5,7 +5,7 @@ use winit::{
     event::{ElementState, Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
-    window::{Window, WindowBuilder},
+    window::{Fullscreen, Window, WindowBuilder},
 };
 
 // ---------------------------------------------------------------------------
@@ -109,10 +109,10 @@ struct Camera {
 impl Camera {
     fn new(aspect: f32) -> Self {
         Self {
-            eye: [0.0, 2.0, 10.0],
+            eye: [0.0, 3.0, 40.0],
             yaw: -std::f32::consts::FRAC_PI_2,
-            pitch: 0.0,
-            fovy: 45.0_f32.to_radians(),
+            pitch: -0.1,
+            fovy: 60.0_f32.to_radians(),
             aspect,
             near: 0.1,
             far: 500.0,
@@ -162,10 +162,11 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
 
-    // Ground plane (normal: up)
-    let ground_color = [0.35, 0.42, 0.28];
     let up = [0.0, 1.0, 0.0];
-    let gs = 200.0;
+
+    // --- Ground plane (grass/dirt) ---
+    let ground_color = [0.32, 0.40, 0.25];
+    let gs = 300.0;
     let base = vertices.len() as u16;
     vertices.extend_from_slice(&[
         Vertex::new([-gs, 0.0, -gs], up, ground_color),
@@ -175,6 +176,40 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     ]);
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
+    // --- Road down the center (along Z axis) ---
+    let road_color = [0.18, 0.18, 0.20];
+    let road_half_width = 4.0;
+    let road_len = 150.0;
+    let road_y = 0.02; // slightly above ground to avoid z-fighting
+    let base = vertices.len() as u16;
+    vertices.extend_from_slice(&[
+        Vertex::new([-road_half_width, road_y, -road_len], up, road_color),
+        Vertex::new([road_half_width, road_y, -road_len], up, road_color),
+        Vertex::new([road_half_width, road_y, road_len], up, road_color),
+        Vertex::new([-road_half_width, road_y, road_len], up, road_color),
+    ]);
+    indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+
+    // --- Lane markings (dashed white line down the center) ---
+    let line_color = [0.90, 0.90, 0.85];
+    let dash_len = 3.0;
+    let gap_len = 4.0;
+    let line_half_width = 0.15;
+    let mut z = -road_len;
+    while z < road_len {
+        let z_end = (z + dash_len).min(road_len);
+        let base = vertices.len() as u16;
+        vertices.extend_from_slice(&[
+            Vertex::new([-line_half_width, road_y + 0.01, z], up, line_color),
+            Vertex::new([line_half_width, road_y + 0.01, z], up, line_color),
+            Vertex::new([line_half_width, road_y + 0.01, z_end], up, line_color),
+            Vertex::new([-line_half_width, road_y + 0.01, z_end], up, line_color),
+        ]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        z += dash_len + gap_len;
+    }
+
+    // --- Helper: add a box with per-face normals ---
     fn add_box(
         vertices: &mut Vec<Vertex>,
         indices: &mut Vec<u16>,
@@ -186,27 +221,24 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         let [sx, sy, sz] = size;
         let (hx, hy, hz) = (sx / 2.0, sy / 2.0, sz / 2.0);
 
-        // 8 corners
         let corners = [
-            [cx - hx, cy - hy, cz - hz], // 0
-            [cx + hx, cy - hy, cz - hz], // 1
-            [cx + hx, cy + hy, cz - hz], // 2
-            [cx - hx, cy + hy, cz - hz], // 3
-            [cx - hx, cy - hy, cz + hz], // 4
-            [cx + hx, cy - hy, cz + hz], // 5
-            [cx + hx, cy + hy, cz + hz], // 6
-            [cx - hx, cy + hy, cz + hz], // 7
+            [cx - hx, cy - hy, cz - hz],
+            [cx + hx, cy - hy, cz - hz],
+            [cx + hx, cy + hy, cz - hz],
+            [cx - hx, cy + hy, cz - hz],
+            [cx - hx, cy - hy, cz + hz],
+            [cx + hx, cy - hy, cz + hz],
+            [cx + hx, cy + hy, cz + hz],
+            [cx - hx, cy + hy, cz + hz],
         ];
 
-        // 6 faces, each with 4 vertices (so each face gets its own normal)
-        // face: (corner indices, normal)
         let faces: [([usize; 4], Vec3); 6] = [
-            ([0, 1, 2, 3], [0.0, 0.0, -1.0]), // back  (-Z)
-            ([5, 4, 7, 6], [0.0, 0.0, 1.0]),  // front (+Z)
-            ([4, 0, 3, 7], [-1.0, 0.0, 0.0]), // left  (-X)
-            ([1, 5, 6, 2], [1.0, 0.0, 0.0]),  // right (+X)
-            ([3, 2, 6, 7], [0.0, 1.0, 0.0]),  // top   (+Y)
-            ([4, 5, 1, 0], [0.0, -1.0, 0.0]), // bottom(-Y)
+            ([0, 1, 2, 3], [0.0, 0.0, -1.0]),
+            ([5, 4, 7, 6], [0.0, 0.0, 1.0]),
+            ([4, 0, 3, 7], [-1.0, 0.0, 0.0]),
+            ([1, 5, 6, 2], [1.0, 0.0, 0.0]),
+            ([3, 2, 6, 7], [0.0, 1.0, 0.0]),
+            ([4, 5, 1, 0], [0.0, -1.0, 0.0]),
         ];
 
         for (corner_idx, normal) in &faces {
@@ -225,52 +257,99 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         }
     }
 
+    // --- Helper: add a tree (trunk box + foliage box) ---
+    fn add_tree(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u16>,
+        x: f32,
+        z: f32,
+        scale: f32,
+    ) {
+        let trunk_color = [0.35, 0.22, 0.12];
+        let leaf_color = [0.20, 0.45, 0.18];
+        let trunk_h = 2.0 * scale;
+        let leaf_h = 3.0 * scale;
+        add_box(vertices, indices, [x, trunk_h / 2.0, z], [0.4 * scale, trunk_h, 0.4 * scale], trunk_color);
+        add_box(vertices, indices, [x, trunk_h + leaf_h / 2.0, z], [2.0 * scale, leaf_h, 2.0 * scale], leaf_color);
+    }
+
     let wood_brown = [0.45, 0.32, 0.20];
     let plaster_cream = [0.85, 0.80, 0.70];
     let dark_roof = [0.20, 0.20, 0.22];
     let concrete_gray = [0.55, 0.55, 0.55];
+    let brick_red = [0.55, 0.28, 0.22];
 
-    // Left side buildings
-    for i in 0..5 {
-        let z = -20.0 + i as f32 * 10.0;
-        let h = 4.0 + (i % 3) as f32 * 1.5;
-        let color = if i % 2 == 0 { wood_brown } else { plaster_cream };
-        add_box(&mut vertices, &mut indices, [-12.0, h / 2.0, z], [8.0, h, 6.0], color);
-        add_box(&mut vertices, &mut indices, [-12.0, h + 0.3, z], [9.0, 0.6, 7.0], dark_roof);
+    // --- Left side buildings ---
+    for i in 0..6 {
+        let z = -30.0 + i as f32 * 12.0;
+        let h = 4.0 + (i % 3) as f32 * 2.0;
+        let color = match i % 4 {
+            0 => wood_brown,
+            1 => plaster_cream,
+            2 => brick_red,
+            _ => concrete_gray,
+        };
+        add_box(&mut vertices, &mut indices, [-14.0, h / 2.0, z], [10.0, h, 8.0], color);
+        add_box(&mut vertices, &mut indices, [-14.0, h + 0.4, z], [11.0, 0.8, 9.0], dark_roof);
     }
 
-    // Right side buildings
-    for i in 0..5 {
-        let z = -20.0 + i as f32 * 10.0;
-        let h = 3.5 + (i % 2) as f32 * 2.0;
-        let color = if i % 2 == 0 { plaster_cream } else { concrete_gray };
-        add_box(&mut vertices, &mut indices, [12.0, h / 2.0, z], [8.0, h, 6.0], color);
-        add_box(&mut vertices, &mut indices, [12.0, h + 0.3, z], [9.0, 0.6, 7.0], dark_roof);
+    // --- Right side buildings ---
+    for i in 0..6 {
+        let z = -30.0 + i as f32 * 12.0;
+        let h = 3.5 + (i % 2) as f32 * 3.0;
+        let color = match i % 3 {
+            0 => plaster_cream,
+            1 => concrete_gray,
+            _ => wood_brown,
+        };
+        add_box(&mut vertices, &mut indices, [14.0, h / 2.0, z], [10.0, h, 8.0], color);
+        add_box(&mut vertices, &mut indices, [14.0, h + 0.4, z], [11.0, 0.8, 9.0], dark_roof);
     }
 
-    // Torii gate
+    // --- Torii gate at the far end of the road ---
     let torii_red = [0.75, 0.20, 0.15];
-    add_box(&mut vertices, &mut indices, [-3.0, 3.0, 30.0], [0.8, 6.0, 0.8], torii_red);
-    add_box(&mut vertices, &mut indices, [3.0, 3.0, 30.0], [0.8, 6.0, 0.8], torii_red);
-    add_box(&mut vertices, &mut indices, [0.0, 6.2, 30.0], [8.0, 0.6, 1.0], torii_red);
+    add_box(&mut vertices, &mut indices, [-4.0, 4.0, 60.0], [1.0, 8.0, 1.0], torii_red);
+    add_box(&mut vertices, &mut indices, [4.0, 4.0, 60.0], [1.0, 8.0, 1.0], torii_red);
+    add_box(&mut vertices, &mut indices, [0.0, 8.5, 60.0], [10.0, 0.8, 1.2], torii_red);
+    add_box(&mut vertices, &mut indices, [0.0, 7.0, 60.0], [8.0, 0.4, 0.8], torii_red);
 
-    // Utility poles
+    // --- Utility poles along the road ---
     let pole_gray = [0.40, 0.40, 0.42];
-    for i in 0..4 {
-        let z = -15.0 + i as f32 * 12.0;
-        add_box(&mut vertices, &mut indices, [-6.0, 4.0, z], [0.3, 8.0, 0.3], pole_gray);
-        add_box(&mut vertices, &mut indices, [6.0, 4.0, z], [0.3, 8.0, 0.3], pole_gray);
+    for i in 0..6 {
+        let z = -25.0 + i as f32 * 15.0;
+        add_box(&mut vertices, &mut indices, [-7.0, 5.0, z], [0.3, 10.0, 0.3], pole_gray);
+        add_box(&mut vertices, &mut indices, [7.0, 5.0, z], [0.3, 10.0, 0.3], pole_gray);
+        // Crossarms
+        add_box(&mut vertices, &mut indices, [-7.0, 9.0, z], [2.0, 0.2, 0.2], pole_gray);
+        add_box(&mut vertices, &mut indices, [7.0, 9.0, z], [2.0, 0.2, 0.2], pole_gray);
     }
 
-    // Small shrine
-    add_box(&mut vertices, &mut indices, [0.0, 1.5, -35.0], [4.0, 3.0, 4.0], wood_brown);
-    add_box(&mut vertices, &mut indices, [0.0, 3.3, -35.0], [5.0, 0.6, 5.0], dark_roof);
+    // --- Trees scattered on the sides ---
+    let tree_positions = [
+        (-25.0, -40.0, 1.2),
+        (25.0, -35.0, 1.0),
+        (-28.0, -10.0, 1.4),
+        (28.0, -5.0, 1.1),
+        (-25.0, 20.0, 1.3),
+        (25.0, 25.0, 0.9),
+        (-30.0, 45.0, 1.5),
+        (30.0, 50.0, 1.2),
+        (-20.0, -60.0, 1.0),
+        (20.0, -55.0, 1.3),
+    ];
+    for (x, z, s) in tree_positions {
+        add_tree(&mut vertices, &mut indices, x, z, s);
+    }
+
+    // --- Small shrine at the near end ---
+    add_box(&mut vertices, &mut indices, [0.0, 2.0, -50.0], [6.0, 4.0, 6.0], wood_brown);
+    add_box(&mut vertices, &mut indices, [0.0, 4.5, -50.0], [7.0, 1.0, 7.0], dark_roof);
 
     (vertices, indices)
 }
 
 // ---------------------------------------------------------------------------
-// Shaders (WGSL)
+// Shaders (WGSL) with fog
 // ---------------------------------------------------------------------------
 
 const SHADER: &str = r#"
@@ -278,6 +357,8 @@ struct Uniforms {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
     light_dir: vec4<f32>,
+    fog_color: vec4<f32>,
+    fog_params: vec4<f32>, // x = near, y = far, z = unused, w = unused
 };
 
 @group(0) @binding(0)
@@ -293,6 +374,7 @@ struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
+    @location(2) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -301,6 +383,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.clip_pos = uniforms.view_proj * vec4<f32>(in.pos, 1.0);
     out.normal = in.normal;
     out.color = in.color;
+    out.world_pos = in.pos;
     return out;
 }
 
@@ -311,7 +394,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let diffuse = max(dot(normal, -light_dir), 0.0);
     let ambient = 0.35;
     let brightness = ambient + diffuse * 0.65;
-    let lit_color = in.color * brightness;
+    var lit_color = in.color * brightness;
+
+    // Fog: blend toward sky color based on distance from camera
+    let dist = length(in.world_pos - uniforms.camera_pos.xyz);
+    let fog_near = uniforms.fog_params.x;
+    let fog_far = uniforms.fog_params.y;
+    let fog_factor = clamp((dist - fog_near) / (fog_far - fog_near), 0.0, 1.0);
+    let fog_color = uniforms.fog_color.xyz;
+    lit_color = mix(lit_color, fog_color, fog_factor);
+
     return vec4<f32>(lit_color, 1.0);
 }
 "#;
@@ -326,6 +418,8 @@ struct Uniforms {
     view_proj: Mat4,
     camera_pos: [f32; 4],
     light_dir: [f32; 4],
+    fog_color: [f32; 4],
+    fog_params: [f32; 4],
 }
 
 // ---------------------------------------------------------------------------
@@ -577,6 +671,8 @@ impl<'a> State<'a> {
             view_proj: camera.view_proj(),
             camera_pos: [camera.eye[0], camera.eye[1], camera.eye[2], 1.0],
             light_dir: [0.5, -1.0, 0.3, 0.0],
+            fog_color: [0.53, 0.80, 0.92, 1.0],
+            fog_params: [40.0, 180.0, 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
@@ -652,6 +748,7 @@ fn main() {
     let mut camera = Camera::new(1280.0 / 720.0);
     let mut last_frame = Instant::now();
     let mut keys: std::collections::HashSet<Key> = std::collections::HashSet::new();
+    let mut fullscreen = false;
 
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Poll);
@@ -669,6 +766,19 @@ fn main() {
                     let logical_key = event.logical_key.clone();
                     match event.state {
                         ElementState::Pressed => {
+                            // F11 toggles fullscreen (only on initial press, not repeat)
+                            if !event.repeat
+                                && matches!(&logical_key, Key::Named(NamedKey::F11))
+                            {
+                                fullscreen = !fullscreen;
+                                if fullscreen {
+                                    window.set_fullscreen(Some(Fullscreen::Borderless(
+                                        window.current_monitor(),
+                                    )));
+                                } else {
+                                    window.set_fullscreen(None);
+                                }
+                            }
                             keys.insert(logical_key);
                         }
                         ElementState::Released => {
@@ -681,7 +791,7 @@ fn main() {
                     let dt = now.duration_since(last_frame).as_secs_f32();
                     last_frame = now;
 
-                    let speed = 8.0 * dt;
+                    let speed = 10.0 * dt;
                     if keys.contains(&Key::Character("w".into())) {
                         camera.move_forward(speed);
                     }

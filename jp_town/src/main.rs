@@ -39,7 +39,11 @@ fn vec3_cross(a: Vec3, b: Vec3) -> Vec3 {
 
 fn vec3_normalize(v: Vec3) -> Vec3 {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    [v[0] / len, v[1] / len, v[2] / len]
+    if len < 1e-6 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [v[0] / len, v[1] / len, v[2] / len]
+    }
 }
 
 fn vec3_dot(a: Vec3, b: Vec3) -> f32 {
@@ -55,12 +59,7 @@ fn mat4_look_to(eye: Vec3, dir: Vec3, up: Vec3) -> Mat4 {
         [s[0], u[0], -f[0], 0.0],
         [s[1], u[1], -f[1], 0.0],
         [s[2], u[2], -f[2], 0.0],
-        [
-            -vec3_dot(s, eye),
-            -vec3_dot(u, eye),
-            vec3_dot(f, eye),
-            1.0,
-        ],
+        [-vec3_dot(s, eye), -vec3_dot(u, eye), vec3_dot(f, eye), 1.0],
     ]
 }
 
@@ -76,19 +75,20 @@ fn mat4_perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
 }
 
 // ---------------------------------------------------------------------------
-// Vertex
+// Vertex (position + normal + color)
 // ---------------------------------------------------------------------------
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct Vertex {
     pos: [f32; 3],
+    normal: [f32; 3],
     color: [f32; 3],
 }
 
 impl Vertex {
-    fn new(pos: [f32; 3], color: [f32; 3]) -> Self {
-        Self { pos, color }
+    fn new(pos: [f32; 3], normal: [f32; 3], color: [f32; 3]) -> Self {
+        Self { pos, normal, color }
     }
 }
 
@@ -142,9 +142,9 @@ impl Camera {
 
     fn move_right(&mut self, amount: f32) {
         let f = self.forward();
-        let right = vec3_normalize(vec3_cross(f, [0.0, 1.0, 0.0]));
+        let flat = vec3_normalize([f[0], 0.0, f[2]]);
+        let right = vec3_normalize(vec3_cross(flat, [0.0, 1.0, 0.0]));
         self.eye[0] += right[0] * amount;
-        self.eye[1] += right[1] * amount;
         self.eye[2] += right[2] * amount;
     }
 
@@ -162,15 +162,16 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
 
-    // Ground plane
+    // Ground plane (normal: up)
     let ground_color = [0.35, 0.42, 0.28];
+    let up = [0.0, 1.0, 0.0];
     let gs = 200.0;
     let base = vertices.len() as u16;
     vertices.extend_from_slice(&[
-        Vertex::new([-gs, 0.0, -gs], ground_color),
-        Vertex::new([ gs, 0.0, -gs], ground_color),
-        Vertex::new([ gs, 0.0,  gs], ground_color),
-        Vertex::new([-gs, 0.0,  gs], ground_color),
+        Vertex::new([-gs, 0.0, -gs], up, ground_color),
+        Vertex::new([gs, 0.0, -gs], up, ground_color),
+        Vertex::new([gs, 0.0, gs], up, ground_color),
+        Vertex::new([-gs, 0.0, gs], up, ground_color),
     ]);
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
@@ -184,32 +185,42 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
         let [cx, cy, cz] = center;
         let [sx, sy, sz] = size;
         let (hx, hy, hz) = (sx / 2.0, sy / 2.0, sz / 2.0);
+
+        // 8 corners
         let corners = [
-            [cx - hx, cy - hy, cz - hz],
-            [cx + hx, cy - hy, cz - hz],
-            [cx + hx, cy + hy, cz - hz],
-            [cx - hx, cy + hy, cz - hz],
-            [cx - hx, cy - hy, cz + hz],
-            [cx + hx, cy - hy, cz + hz],
-            [cx + hx, cy + hy, cz + hz],
-            [cx - hx, cy + hy, cz + hz],
+            [cx - hx, cy - hy, cz - hz], // 0
+            [cx + hx, cy - hy, cz - hz], // 1
+            [cx + hx, cy + hy, cz - hz], // 2
+            [cx - hx, cy + hy, cz - hz], // 3
+            [cx - hx, cy - hy, cz + hz], // 4
+            [cx + hx, cy - hy, cz + hz], // 5
+            [cx + hx, cy + hy, cz + hz], // 6
+            [cx - hx, cy + hy, cz + hz], // 7
         ];
-        let base = vertices.len() as u16;
-        for c in &corners {
-            vertices.push(Vertex::new(*c, color));
-        }
-        let faces = [
-            [0, 1, 2, 3],
-            [5, 4, 7, 6],
-            [4, 0, 3, 7],
-            [1, 5, 6, 2],
-            [3, 2, 6, 7],
-            [4, 5, 1, 0],
+
+        // 6 faces, each with 4 vertices (so each face gets its own normal)
+        // face: (corner indices, normal)
+        let faces: [([usize; 4], Vec3); 6] = [
+            ([0, 1, 2, 3], [0.0, 0.0, -1.0]), // back  (-Z)
+            ([5, 4, 7, 6], [0.0, 0.0, 1.0]),  // front (+Z)
+            ([4, 0, 3, 7], [-1.0, 0.0, 0.0]), // left  (-X)
+            ([1, 5, 6, 2], [1.0, 0.0, 0.0]),  // right (+X)
+            ([3, 2, 6, 7], [0.0, 1.0, 0.0]),  // top   (+Y)
+            ([4, 5, 1, 0], [0.0, -1.0, 0.0]), // bottom(-Y)
         ];
-        for f in &faces {
+
+        for (corner_idx, normal) in &faces {
+            let face_base = vertices.len() as u16;
+            for &ci in corner_idx {
+                vertices.push(Vertex::new(corners[ci], *normal, color));
+            }
             indices.extend_from_slice(&[
-                base + f[0], base + f[1], base + f[2],
-                base + f[0], base + f[2], base + f[3],
+                face_base,
+                face_base + 1,
+                face_base + 2,
+                face_base,
+                face_base + 2,
+                face_base + 3,
             ]);
         }
     }
@@ -240,15 +251,15 @@ fn create_scene() -> (Vec<Vertex>, Vec<u16>) {
     // Torii gate
     let torii_red = [0.75, 0.20, 0.15];
     add_box(&mut vertices, &mut indices, [-3.0, 3.0, 30.0], [0.8, 6.0, 0.8], torii_red);
-    add_box(&mut vertices, &mut indices, [ 3.0, 3.0, 30.0], [0.8, 6.0, 0.8], torii_red);
-    add_box(&mut vertices, &mut indices, [ 0.0, 6.2, 30.0], [8.0, 0.6, 1.0], torii_red);
+    add_box(&mut vertices, &mut indices, [3.0, 3.0, 30.0], [0.8, 6.0, 0.8], torii_red);
+    add_box(&mut vertices, &mut indices, [0.0, 6.2, 30.0], [8.0, 0.6, 1.0], torii_red);
 
     // Utility poles
     let pole_gray = [0.40, 0.40, 0.42];
     for i in 0..4 {
         let z = -15.0 + i as f32 * 12.0;
         add_box(&mut vertices, &mut indices, [-6.0, 4.0, z], [0.3, 8.0, 0.3], pole_gray);
-        add_box(&mut vertices, &mut indices, [ 6.0, 4.0, z], [0.3, 8.0, 0.3], pole_gray);
+        add_box(&mut vertices, &mut indices, [6.0, 4.0, z], [0.3, 8.0, 0.3], pole_gray);
     }
 
     // Small shrine
@@ -274,31 +285,32 @@ var<uniform> uniforms: Uniforms;
 
 struct VertexInput {
     @location(0) pos: vec3<f32>,
-    @location(1) color: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
 };
 
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
-    @location(0) color: vec3<f32>,
-    @location(1) world_pos: vec3<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) color: vec3<f32>,
 };
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_pos = uniforms.view_proj * vec4<f32>(in.pos, 1.0);
+    out.normal = in.normal;
     out.color = in.color;
-    out.world_pos = in.pos;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let light_dir = normalize(uniforms.light_dir.xyz);
-    let normal = vec3<f32>(0.0, 1.0, 0.0);
+    let normal = normalize(in.normal);
     let diffuse = max(dot(normal, -light_dir), 0.0);
-    let ambient = 0.4;
-    let brightness = ambient + diffuse * 0.6;
+    let ambient = 0.35;
+    let brightness = ambient + diffuse * 0.65;
     let lit_color = in.color * brightness;
     return vec4<f32>(lit_color, 1.0);
 }
@@ -332,6 +344,32 @@ struct State<'a> {
     index_count: u32,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
+    depth_texture: wgpu::TextureView,
+    depth_texture_owned: wgpu::Texture,
+}
+
+impl State<'_> {
+    fn create_depth_texture(
+        device: &wgpu::Device,
+        config: &wgpu::SurfaceConfiguration,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Depth Texture"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
 }
 
 impl<'a> State<'a> {
@@ -385,6 +423,8 @@ impl<'a> State<'a> {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
+
+        let (depth_texture_owned, depth_texture) = Self::create_depth_texture(&device, &config);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -448,6 +488,11 @@ impl<'a> State<'a> {
                             format: wgpu::VertexFormat::Float32x3,
                             shader_location: 1,
                         },
+                        wgpu::VertexAttribute {
+                            offset: 24,
+                            format: wgpu::VertexFormat::Float32x3,
+                            shader_location: 2,
+                        },
                     ],
                 }],
             },
@@ -464,12 +509,18 @@ impl<'a> State<'a> {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
+                cull_mode: None,
                 polygon_mode: wgpu::PolygonMode::Fill,
                 unclipped_depth: false,
                 conservative: false,
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState {
                 count: 1,
                 mask: !0,
@@ -504,6 +555,8 @@ impl<'a> State<'a> {
             index_count: indices.len() as u32,
             uniform_buffer,
             uniform_bind_group,
+            depth_texture,
+            depth_texture_owned,
         }
     }
 
@@ -513,6 +566,9 @@ impl<'a> State<'a> {
             self.config.width = new_size.width;
             self.config.height = new_size.height;
             self.surface.configure(&self.device, &self.config);
+            let (owned, view) = Self::create_depth_texture(&self.device, &self.config);
+            self.depth_texture_owned = owned;
+            self.depth_texture = view;
         }
     }
 
@@ -552,7 +608,14 @@ impl<'a> State<'a> {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_texture,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
